@@ -43,7 +43,7 @@ This tool is intended for **personal use only** to preserve your own genealogica
 
 ### Prerequisites
 
-- **Go 1.21+** - [Install Go](https://golang.org/doc/install)
+- **Go** at the version specified in [go.mod](go.mod) (currently 1.26.0) or newer - [Install Go](https://golang.org/doc/install)
 - **Chrome or Chromium browser** - Required for browser automation
 
 ### Install from Source
