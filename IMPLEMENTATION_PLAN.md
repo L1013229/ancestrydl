@@ -1,5 +1,7 @@
 # Ancestry Downloader
 
+> Historical design plan. For current installation requirements see [the README](README.md#prerequisites) and [go.mod](go.mod).
+
 ## 🎯 Purpose
 
 Download and preserve family tree data from Ancestry.com for **trees you can view but don't own**, where GEDCOM export functionality is unavailable.

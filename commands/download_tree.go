@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,18 +86,18 @@ func setupAPIClientForDownload(verbose bool) (*ancestry.APIClient, error) {
 }
 
 // fetchTreeData downloads all persons, relationships, and events from the tree
-func fetchTreeData(apiClient *ancestry.APIClient, treeID string) ([]ancestry.Person, map[string]PersonRelationship, int, error) {
+func fetchTreeData(apiClient *ancestry.APIClient, treeID string) ([]ancestry.Person, map[string]PersonRelationship, []recordSources, error) {
 	fmt.Println("3. Getting person count...")
 	totalCount, err := apiClient.GetPersonsCount(treeID)
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("failed to get person count: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to get person count: %w", err)
 	}
 	fmt.Printf("   ✓ Tree has %d persons\n", totalCount)
 
 	fmt.Println("4. Downloading all persons...")
 	allPersons, err := downloadAllPersons(apiClient, treeID, totalCount)
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("failed to download persons: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to download persons: %w", err)
 	}
 	fmt.Printf("   ✓ Downloaded %d persons\n", len(allPersons))
 
@@ -113,19 +114,19 @@ func fetchTreeData(apiClient *ancestry.APIClient, treeID string) ([]ancestry.Per
 	}
 
 	fmt.Println("6. Fetching complete event data from Facts pages...")
-	fetchFactsForAllPersons(apiClient, treeID, allPersons)
+	sources := fetchFactsForAllPersons(apiClient.GetPersonFactsFromHTML, treeID, allPersons)
 	fmt.Println("   ✓ Fetched complete event data")
 
 	fmt.Println("7. Inferring event types from relationships...")
 	inferredCount := inferEventTypes(allPersons, relationships)
 	fmt.Printf("   ✓ Inferred %d event types\n", inferredCount)
 
-	return allPersons, relationships, totalCount, nil
+	return allPersons, relationships, sources, nil
 }
 
 // saveTreeOutput saves all tree data, media, and generates the HTML viewer
 func saveTreeOutput(apiClient *ancestry.APIClient, treeID, outputDir string, treeInfo *ancestry.TreeInfo,
-	allPersons []ancestry.Person, relationships map[string]PersonRelationship) (int, int, error) {
+	allPersons []ancestry.Person, relationships map[string]PersonRelationship, sources []recordSources) (int, int, error) {
 	fmt.Println("8. Creating output directories...")
 	if err := createDirectoryStructure(outputDir); err != nil {
 		return 0, 0, fmt.Errorf("failed to create directories: %w", err)
@@ -137,13 +138,19 @@ func saveTreeOutput(apiClient *ancestry.APIClient, treeID, outputDir string, tre
 	fmt.Printf("   ✓ Downloaded %d media files\n", downloadCount)
 
 	fmt.Println("10. Downloading record images (census, vital records, etc.)...")
-	recordIndex, recordCount := downloadAllRecordImages(apiClient, treeID, allPersons, outputDir)
+	recordIndex, recordCount := downloadAllRecordImages(apiClient, treeID, allPersons, sources, outputDir)
 	fmt.Printf("   ✓ Downloaded %d record images\n", recordCount)
 
 	fmt.Println("11. Saving tree data...")
+	// Tree metadata is optional. Keep it null when unavailable and use the
+	// known ID as the display name in the viewer and metadata file.
+	treeName := treeID
+	if treeInfo != nil {
+		treeName = treeInfo.TreeName
+	}
 	treeExport := TreeExport{
 		TreeID:      treeID,
-		TreeName:    treeInfo.TreeName,
+		TreeName:    treeName,
 		ExportDate:  time.Now().Format(time.RFC3339),
 		PersonCount: len(allPersons),
 		Persons:     allPersons,
@@ -220,16 +227,16 @@ func DownloadTree(c *cli.Context) error {
 	treeInfo, err := apiClient.GetTreeInfo(treeID)
 	if err != nil {
 		fmt.Printf("   Warning: Could not fetch tree info: %v\n", err)
-	} else {
+	} else if treeInfo != nil {
 		fmt.Printf("   ✓ Tree: %s\n", treeInfo.TreeName)
 	}
 
-	allPersons, relationships, _, err := fetchTreeData(apiClient, treeID)
+	allPersons, relationships, sources, err := fetchTreeData(apiClient, treeID)
 	if err != nil {
 		return err
 	}
 
-	downloadCount, recordCount, err := saveTreeOutput(apiClient, treeID, outputDir, treeInfo, allPersons, relationships)
+	downloadCount, recordCount, err := saveTreeOutput(apiClient, treeID, outputDir, treeInfo, allPersons, relationships, sources)
 	if err != nil {
 		return err
 	}
@@ -562,9 +569,44 @@ type MediaFileInfo struct {
 	Type        string `json:"type"`
 }
 
+type factsReader func(treeID, personID string) (*ancestry.ResearchData, error)
+
+// Keep only the descriptors needed for this export's record downloads, by row
+// so duplicate IDs retain their original order. nil means sources were missing
+// and an explicit empty list means the page had no record images.
+type recordSources []ancestry.PersonSourceDetail
+
+func imageSources(data *ancestry.ResearchData) recordSources {
+	if data == nil || data.PersonSources == nil {
+		return nil
+	}
+	sources := recordSources{}
+	for _, source := range data.PersonSources {
+		if source.RecordImageUrl != "" {
+			sources = append(sources, ancestry.PersonSourceDetail{
+				RecordImageUrl: source.RecordImageUrl, CitationId: source.CitationId,
+				Title: source.Title, DatabaseId: source.DatabaseId, RecordId: source.RecordId,
+			})
+		}
+	}
+	return sources
+}
+
+func (sources recordSources) orRetry(read factsReader, treeID, personID string) recordSources {
+	if sources != nil {
+		return sources
+	}
+	data, err := read(treeID, personID)
+	if err != nil {
+		return nil
+	}
+	return imageSources(data)
+}
+
 // fetchFactsForAllPersons fetches complete event data from Facts pages for all persons
 // This includes place names and descriptions that aren't available in the JSON APIs
-func fetchFactsForAllPersons(apiClient *ancestry.APIClient, treeID string, persons []ancestry.Person) {
+func fetchFactsForAllPersons(read factsReader, treeID string, persons []ancestry.Person) []recordSources {
+	sources := make([]recordSources, len(persons))
 	totalPersons := len(persons)
 
 	for i := range persons {
@@ -576,54 +618,66 @@ func fetchFactsForAllPersons(apiClient *ancestry.APIClient, treeID string, perso
 		}
 
 		// Fetch facts from HTML page
-		researchData, err := apiClient.GetPersonFactsFromHTML(treeID, personID)
+		researchData, err := read(treeID, personID)
 		if err != nil {
 			// Don't fail the whole process, just log and continue
 			fmt.Printf("\n   [Warning] Failed to get facts for %s: %v\n", persons[i].GetDisplayName(), err)
 			continue
 		}
 
+		images := imageSources(researchData)
+		// Signed URLs can expire during the intervening media download.
+		// Fetch such pages at download time just as we do for missing data.
+		if !slices.ContainsFunc(images, func(image ancestry.PersonSourceDetail) bool {
+			return strings.Contains(image.RecordImageUrl, "?")
+		}) {
+			sources[i] = images
+		}
 		if researchData == nil || len(researchData.PersonFacts) == 0 {
 			continue
 		}
 
-		// Convert PersonFacts to Events and update the person
-		events := make([]ancestry.Event, 0, len(researchData.PersonFacts))
-		for _, fact := range researchData.PersonFacts {
-			// Only include facts that have meaningful data
-			if fact.TypeString == "" && fact.Place == "" && fact.Description == "" {
-				continue
-			}
-
-			// Use Title field for custom events (like "Prison"), otherwise use TypeString
-			eventType := fact.TypeString
-			if fact.TypeString == "CustomEvent" && fact.Title != "" {
-				eventType = fact.Title
-			}
-
-			event := ancestry.Event{
-				Type:        eventType,
-				Date:        fact.Date,
-				Description: fact.Description,
-			}
-
-			// Add place data if available
-			if fact.Place != "" {
-				// Create NPS structure to match existing Event format
-				nps := []map[string]interface{}{
-					{"v": fact.Place},
-				}
-				event.NPS = nps
-			}
-
-			events = append(events, event)
-		}
-
+		events := eventsFromFacts(researchData.PersonFacts)
 		// Update person's events with complete data
 		if len(events) > 0 {
 			persons[i].Events = events
 		}
 	}
+	return sources
+}
+
+func eventsFromFacts(facts []ancestry.PersonFactDetail) []ancestry.Event {
+	events := make([]ancestry.Event, 0, len(facts))
+	for _, fact := range facts {
+		// Only include facts that have meaningful data
+		if fact.TypeString == "" && fact.Place == "" && fact.Description == "" {
+			continue
+		}
+
+		// Use Title field for custom events (like "Prison"), otherwise use TypeString
+		eventType := fact.TypeString
+		if fact.TypeString == "CustomEvent" && fact.Title != "" {
+			eventType = fact.Title
+		}
+
+		event := ancestry.Event{
+			Type:        eventType,
+			Date:        fact.Date,
+			Description: fact.Description,
+		}
+
+		// Add place data if available
+		if fact.Place != "" {
+			// Create NPS structure to match existing Event format
+			nps := []map[string]interface{}{
+				{"v": fact.Place},
+			}
+			event.NPS = nps
+		}
+
+		events = append(events, event)
+	}
+	return events
 }
 
 // getRelationshipGenderLabel returns a gender-specific relationship label
@@ -654,42 +708,36 @@ func processChildEvents(childRefs []RelationshipReference, personMap map[string]
 	}
 }
 
-// hasSharedParent checks if two people share at least one parent
-func hasSharedParent(myParents, theirParents []RelationshipReference) bool {
-	for _, myParent := range myParents {
-		for _, theirParent := range theirParents {
-			if myParent.PersonID == theirParent.PersonID {
-				return true
-			}
+// Index by row so even people with duplicate IDs keep their original order.
+func indexChildren(persons []ancestry.Person, relationships map[string]PersonRelationship) map[string][]int {
+	children := make(map[string][]int)
+	for i := range persons {
+		for _, parent := range relationships[persons[i].GetPersonID()].Parents {
+			children[parent.PersonID] = append(children[parent.PersonID], i)
 		}
 	}
-	return false
+	return children
 }
 
-// processSiblingEvents processes siblings' birth and death events for inference
+// processSiblingEvents preserves the last label on same-day collisions.
 func processSiblingEvents(personID string, rels PersonRelationship, persons []ancestry.Person,
-	relationships map[string]PersonRelationship, dateToEventType map[string]string) {
-	if len(rels.Parents) == 0 {
-		return
+	children map[string][]int, dateToEventType map[string]string) {
+	var rows []int
+	for _, parent := range rels.Parents {
+		rows = append(rows, children[parent.PersonID]...)
 	}
-
-	for _, otherPerson := range persons {
+	slices.Sort(rows)
+	for _, i := range slices.Compact(rows) {
+		otherPerson := &persons[i]
 		if otherPerson.GetPersonID() == personID {
 			continue
 		}
-		otherRels, hasOtherRels := relationships[otherPerson.GetPersonID()]
-		if !hasOtherRels || len(otherRels.Parents) == 0 {
-			continue
-		}
-
-		if hasSharedParent(rels.Parents, otherRels.Parents) {
-			for _, evt := range otherPerson.Events {
-				if (evt.Type == Birth || evt.Type == Death) && evt.Date != nil {
-					dateStr := fmt.Sprintf("%v", evt.Date)
-					genderLabel := getRelationshipGenderLabel(otherPerson.Gender, "brother", "sister", "sibling")
-					label := fmt.Sprintf("%s of %s %s", evt.Type, genderLabel, otherPerson.GetDisplayName())
-					dateToEventType[dateStr] = label
-				}
+		for _, evt := range otherPerson.Events {
+			if (evt.Type == Birth || evt.Type == Death) && evt.Date != nil {
+				dateStr := fmt.Sprintf("%v", evt.Date)
+				genderLabel := getRelationshipGenderLabel(otherPerson.Gender, "brother", "sister", "sibling")
+				label := fmt.Sprintf("%s of %s %s", evt.Type, genderLabel, otherPerson.GetDisplayName())
+				dateToEventType[dateStr] = label
 			}
 		}
 	}
@@ -742,6 +790,7 @@ func updateEmptyEvents(person *ancestry.Person, dateToEventType map[string]strin
 // Returns the count of events that were inferred
 func inferEventTypes(persons []ancestry.Person, relationships map[string]PersonRelationship) int {
 	personMap := buildPersonMap(persons)
+	children := indexChildren(persons, relationships)
 	inferredCount := 0
 
 	for i := range persons {
@@ -755,7 +804,7 @@ func inferEventTypes(persons []ancestry.Person, relationships map[string]PersonR
 
 		// Process different types of relatives
 		processChildEvents(rels.Children, personMap, dateToEventType)
-		processSiblingEvents(personID, rels, persons, relationships, dateToEventType)
+		processSiblingEvents(personID, rels, persons, children, dateToEventType)
 		processRelativeDeathEvents(rels.Parents, personMap, dateToEventType, "father", "mother", "parent")
 		processRelativeDeathEvents(rels.Spouses, personMap, dateToEventType, "husband", "wife", "spouse")
 
@@ -937,7 +986,7 @@ type PersonRecordInfo struct {
 }
 
 // downloadAllRecordImages downloads census and vital record images from sources
-func downloadAllRecordImages(apiClient *ancestry.APIClient, treeID string, persons []ancestry.Person, outputDir string) (map[string]PersonRecordInfo, int) {
+func downloadAllRecordImages(apiClient *ancestry.APIClient, treeID string, persons []ancestry.Person, sources []recordSources, outputDir string) (map[string]PersonRecordInfo, int) {
 	recordIndex := make(map[string]PersonRecordInfo)
 	totalDownloaded := 0
 	recordMediaDir := filepath.Join(outputDir, "media", "records")
@@ -959,20 +1008,8 @@ func downloadAllRecordImages(apiClient *ancestry.APIClient, treeID string, perso
 			fmt.Printf("   Processing sources for person %d/%d...\n", i+1, len(persons))
 		}
 
-		// Fetch sources for this person
-		researchData, err := apiClient.GetPersonFactsFromHTML(treeID, personID)
-		if err != nil || researchData == nil {
-			continue
-		}
-
 		personRecords := []RecordImageInfo{}
-
-		// Download record images from PersonSources
-		for _, source := range researchData.PersonSources {
-			if source.RecordImageUrl == "" {
-				continue
-			}
-
+		for _, source := range sources[i].orRetry(apiClient.GetPersonFactsFromHTML, treeID, personID) {
 			localPath, err := DownloadAndSaveRecordImage(nil, nil, apiClient, source.RecordImageUrl, source.CitationId, recordMediaDir, "media/records")
 			if err != nil || localPath == "" {
 				continue
