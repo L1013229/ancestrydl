@@ -637,44 +637,47 @@ func fetchFactsForAllPersons(read factsReader, treeID string, persons []ancestry
 			continue
 		}
 
-		// Convert PersonFacts to Events and update the person
-		events := make([]ancestry.Event, 0, len(researchData.PersonFacts))
-		for _, fact := range researchData.PersonFacts {
-			// Only include facts that have meaningful data
-			if fact.TypeString == "" && fact.Place == "" && fact.Description == "" {
-				continue
-			}
-
-			// Use Title field for custom events (like "Prison"), otherwise use TypeString
-			eventType := fact.TypeString
-			if fact.TypeString == "CustomEvent" && fact.Title != "" {
-				eventType = fact.Title
-			}
-
-			event := ancestry.Event{
-				Type:        eventType,
-				Date:        fact.Date,
-				Description: fact.Description,
-			}
-
-			// Add place data if available
-			if fact.Place != "" {
-				// Create NPS structure to match existing Event format
-				nps := []map[string]interface{}{
-					{"v": fact.Place},
-				}
-				event.NPS = nps
-			}
-
-			events = append(events, event)
-		}
-
+		events := eventsFromFacts(researchData.PersonFacts)
 		// Update person's events with complete data
 		if len(events) > 0 {
 			persons[i].Events = events
 		}
 	}
 	return sources
+}
+
+func eventsFromFacts(facts []ancestry.PersonFactDetail) []ancestry.Event {
+	events := make([]ancestry.Event, 0, len(facts))
+	for _, fact := range facts {
+		// Only include facts that have meaningful data
+		if fact.TypeString == "" && fact.Place == "" && fact.Description == "" {
+			continue
+		}
+
+		// Use Title field for custom events (like "Prison"), otherwise use TypeString
+		eventType := fact.TypeString
+		if fact.TypeString == "CustomEvent" && fact.Title != "" {
+			eventType = fact.Title
+		}
+
+		event := ancestry.Event{
+			Type:        eventType,
+			Date:        fact.Date,
+			Description: fact.Description,
+		}
+
+		// Add place data if available
+		if fact.Place != "" {
+			// Create NPS structure to match existing Event format
+			nps := []map[string]interface{}{
+				{"v": fact.Place},
+			}
+			event.NPS = nps
+		}
+
+		events = append(events, event)
+	}
+	return events
 }
 
 // getRelationshipGenderLabel returns a gender-specific relationship label
