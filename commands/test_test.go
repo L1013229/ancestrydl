@@ -1,7 +1,9 @@
 package commands
 
 import (
+	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +33,46 @@ func TestCaptureHoldsNoSignInValuesHoweverTheBrowserWroteThem(t *testing.T) {
 			}
 			if captured[0].RequestBody != body {
 				t.Error("the original request was changed")
+			}
+		})
+	}
+}
+
+func TestCaptureHoldsNoPasswordWithEscapedCharacters(t *testing.T) {
+	const username = "someone@example.com"
+	for name, password := range map[string]string{
+		"tab":       "pass\tword",
+		"newline":   "pass\nword",
+		"quote":     `pass"word`,
+		"ampersand": "pass&word",
+		"all":       "pass\t\n\"&word",
+		"digits":    "1234567890",
+		"JSON text": `"pass\u0077ord"`,
+		// Replacing the username first would leave the rest of this password behind.
+		"username inside": username + "-word",
+	} {
+		t.Run(name, func(t *testing.T) {
+			encoded, err := json.Marshal(map[string]any{"user": username, "secret": []string{password}, "keep": "kept", "id": json.Number("12345678901234567890123")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			nested, err := json.Marshal(map[string]string{"payload": string(encoded)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			form := url.Values{"user": {username}, "secret": {password}, "keep": {"kept"}}.Encode()
+			fragment := "data=" + string(encoded)
+			for _, body := range []string{string(encoded), string(nested), form, fragment} {
+				clean := redactCredentials([]*ancestry.CapturedRequest{{RequestBody: body}}, username, password)[0].RequestBody
+				if strings.Contains(clean, "someone") || strings.Contains(clean, "word") || strings.Contains(clean, `"1234567890"`) || strings.Count(clean, "[redacted]") < 2 {
+					t.Errorf("sign-in values survive: %s", clean)
+				}
+				if !strings.Contains(clean, "kept") {
+					t.Errorf("other fields were lost: %s", clean)
+				}
+				if json.Valid([]byte(body)) && !json.Valid([]byte(clean)) {
+					t.Errorf("no longer JSON: %s", clean)
+				}
 			}
 		})
 	}

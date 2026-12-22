@@ -147,6 +147,7 @@ ancestrydl download-tree <tree-id> --verbose
 ```
 
 This writes an outline of each HTTP request and response to `http_log.txt`, readable only by you.
+Each run replaces the log from the run before.
 Cookies, authorisation headers, query values and bodies are left out.
 
 **What gets downloaded:**
@@ -334,14 +335,17 @@ This opens a browser, logs in, and keeps it open for 60 seconds so you can verif
 
 ### Network Capture (for debugging)
 
-Capture API requests during a test login:
+**Browser capture does not currently record requests.** This is a known fault. The command below
+runs the test login, reports that nothing was captured and writes no file.
+
+It is meant to capture API requests during a test login:
 
 ```bash
 ancestrydl test-browser -u your-email -p your-password --capture-network -o api-log.json
 ```
 
-The file is readable only by you, and your username and password are removed from it. It still
-holds the other request bodies, so treat it as private.
+When capture works, the file will be readable only by you, with your username and password removed.
+It will still hold the other request bodies, so treat it as private.
 
 ## 🤝 Contributing
 

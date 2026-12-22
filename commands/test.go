@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -250,46 +251,101 @@ func displayCapturedRequests(client *ancestry.Client, c *cli.Command) error {
 	return nil
 }
 
-// credentialPattern matches a credential however a browser may have written it:
-// raw, JSON-escaped, percent-encoded or form-encoded, character by character.
-func credentialPattern(credential string) *regexp.Regexp {
-	var pattern strings.Builder
-	for _, char := range credential {
-		forms := []string{"(?i:%" + strings.ReplaceAll(fmt.Sprintf("% x", string(char)), " ", "%") + ")"}
-		var unicode strings.Builder
-		for _, unit := range utf16.Encode([]rune{char}) {
-			fmt.Fprintf(&unicode, `\\u%04x`, unit)
-		}
-		forms = append(forms, "(?i:"+unicode.String()+")")
-		if strings.ContainsRune(`"\/`, char) {
-			forms = append(forms, regexp.QuoteMeta(`\`+string(char)))
-		}
-		if char == ' ' {
-			forms = append(forms, `\+`)
-		}
-		forms = append(forms, regexp.QuoteMeta(string(char)))
-		pattern.WriteString("(?:" + strings.Join(forms, "|") + ")")
-	}
-	return regexp.MustCompile(pattern.String())
+// jsonShortEscapes are the two-character forms JSON allows beside \uXXXX.
+var jsonShortEscapes = map[rune]string{
+	'"': `\"`, '\\': `\\`, '/': `\/`, '\b': `\b`, '\f': `\f`, '\n': `\n`, '\r': `\r`, '\t': `\t`,
 }
 
-// redactCredentials returns copies of the captured requests without the sign-in values.
-func redactCredentials(requests []*ancestry.CapturedRequest, credentials ...string) []*ancestry.CapturedRequest {
-	clean := make([]*ancestry.CapturedRequest, len(requests))
-	for i, request := range requests {
-		safe := *request
-		clean[i] = &safe
-	}
+// credentialPattern matches the credentials in text that is not JSON as a whole: as
+// typed, percent-encoded, form-encoded or in a JSON fragment, character by character.
+func credentialPattern(credentials []string) *regexp.Regexp {
+	// Longest first, so a credential that contains another is replaced whole.
+	credentials = slices.Clone(credentials)
+	slices.SortFunc(credentials, func(a, b string) int { return len(b) - len(a) })
+
+	var patterns []string
 	for _, credential := range credentials {
 		if credential == "" {
 			continue
 		}
-		pattern := credentialPattern(credential)
-		for _, request := range clean {
-			for _, field := range []*string{&request.URL, &request.RequestBody, &request.ResponseBody} {
-				*field = pattern.ReplaceAllLiteralString(*field, "[redacted]")
+		var pattern strings.Builder
+		for _, char := range credential {
+			percent := "%" + strings.ReplaceAll(fmt.Sprintf("% x", string(char)), " ", "%")
+			var unicode strings.Builder
+			for _, unit := range utf16.Encode([]rune{char}) {
+				fmt.Fprintf(&unicode, `\\u%04x`, unit)
+			}
+			forms := []string{"(?i:" + percent + ")", "(?i:" + unicode.String() + ")"}
+			if escape, ok := jsonShortEscapes[char]; ok {
+				forms = append(forms, regexp.QuoteMeta(escape))
+			}
+			if char == ' ' {
+				forms = append(forms, `\+`)
+			}
+			forms = append(forms, regexp.QuoteMeta(string(char)))
+			pattern.WriteString("(?:" + strings.Join(forms, "|") + ")")
+		}
+		patterns = append(patterns, pattern.String())
+	}
+	if len(patterns) == 0 {
+		return nil
+	}
+	return regexp.MustCompile(strings.Join(patterns, "|"))
+}
+
+// redactText removes the credentials from text. JSON is decoded first, so the
+// result does not depend on how its strings were escaped.
+func redactText(text string, pattern *regexp.Regexp) string {
+	if trimmed := strings.TrimSpace(text); json.Valid([]byte(text)) && strings.ContainsAny(trimmed[:1], `{["`) {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		var value any
+		if err := decoder.Decode(&value); err == nil {
+			if clean, err := json.Marshal(redactValue(value, pattern)); err == nil {
+				return string(clean)
 			}
 		}
+	}
+	return pattern.ReplaceAllLiteralString(text, "[redacted]")
+}
+
+// redactValue removes the credentials from every key and value of decoded JSON,
+// including JSON held inside a string.
+func redactValue(value any, pattern *regexp.Regexp) any {
+	switch value := value.(type) {
+	case string:
+		// The plain value goes first, because a password can itself look like JSON.
+		return redactText(pattern.ReplaceAllLiteralString(value, "[redacted]"), pattern)
+	case json.Number:
+		if pattern.MatchString(value.String()) {
+			return "[redacted]"
+		}
+	case []any:
+		for i := range value {
+			value[i] = redactValue(value[i], pattern)
+		}
+	case map[string]any:
+		clean := make(map[string]any, len(value))
+		for key, item := range value {
+			clean[redactText(key, pattern)] = redactValue(item, pattern)
+		}
+		return clean
+	}
+	return value
+}
+
+// redactCredentials returns copies of the captured requests without the sign-in values.
+func redactCredentials(requests []*ancestry.CapturedRequest, credentials ...string) []*ancestry.CapturedRequest {
+	pattern := credentialPattern(credentials)
+	clean := make([]*ancestry.CapturedRequest, len(requests))
+	for i, request := range requests {
+		safe := *request
+		if pattern != nil {
+			for _, field := range []*string{&safe.URL, &safe.RequestBody, &safe.ResponseBody} {
+				*field = redactText(*field, pattern)
+			}
+		}
+		clean[i] = &safe
 	}
 	return clean
 }

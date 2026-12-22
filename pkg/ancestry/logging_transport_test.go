@@ -63,17 +63,39 @@ func TestVerboseLogHoldsNoCredentialsOrBodies(t *testing.T) {
 	}
 }
 
-func TestVerboseLogIsOwnerOnlyEvenWhenAnEarlierVersionCreatedIt(t *testing.T) {
+func TestVerboseLogReplacesAnEarlierWorldReadableLog(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile(httpLogPath, nil, 0644); err != nil {
+	if err := os.WriteFile(httpLogPath, []byte("earlier run"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// Another user could have opened the old file while its mode allowed it.
+	earlier, err := os.Open(httpLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = earlier.Close() }()
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
 	client, err := NewAPIClient([]*proto.NetworkCookie{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	resp, err := client.httpClient.Get(server.URL + "/trees/42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
+	}
+
+	if seen, err := io.ReadAll(earlier); err != nil || string(seen) != "earlier run" {
+		t.Errorf("a reader of the old file saw %q, %v", seen, err)
+	}
+	logged, err := os.ReadFile(httpLogPath)
+	if err != nil || !strings.Contains(string(logged), "/trees/42") || strings.Contains(string(logged), "earlier run") {
+		t.Errorf("new log holds %q, %v", logged, err)
 	}
 	info, err := os.Stat(httpLogPath)
 	if err != nil {

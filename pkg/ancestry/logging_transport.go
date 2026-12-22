@@ -1,7 +1,9 @@
 package ancestry
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,14 +33,14 @@ type loggingTransport struct {
 
 // newLoggingTransport creates a new loggingTransport.
 func newLoggingTransport(transport http.RoundTripper) (*loggingTransport, error) {
-	logFile, err := os.OpenFile(httpLogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open log file: %w", err)
+	// Removing any earlier log and creating a new file, rather than writing into the
+	// old one, keeps this run away from anyone who already has the old file open.
+	if err := os.Remove(httpLogPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("failed to remove earlier log file: %w", err)
 	}
-	// The mode above applies only to a new file; earlier versions created it 0644.
-	if err := logFile.Chmod(0600); err != nil {
-		_ = logFile.Close()
-		return nil, fmt.Errorf("failed to restrict log file: %w", err)
+	logFile, err := os.OpenFile(httpLogPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create log file: %w", err)
 	}
 
 	return &loggingTransport{
