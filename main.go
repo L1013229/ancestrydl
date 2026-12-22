@@ -18,7 +18,13 @@ var (
 )
 
 func main() {
-	app := &cli.Command{
+	if err := newApp().Run(context.Background(), os.Args); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newApp() *cli.Command {
+	return &cli.Command{
 		Name:    "ancestrydl",
 		Usage:   "Download your family tree data from Ancestry.com",
 		Version: fmt.Sprintf("%s (built %s)", Version, BuildDate),
@@ -100,7 +106,7 @@ func main() {
 					&cli.BoolFlag{
 						Name:    "verbose",
 						Aliases: []string{"v"},
-						Usage:   "Enable verbose logging (writes all HTTP requests/responses to http_log.txt)",
+						Usage:   "Enable verbose logging (writes an outline of each HTTP request and response to http_log.txt)",
 					},
 				},
 				Action: downloadTreeCommand,
@@ -126,7 +132,7 @@ func main() {
 					&cli.BoolFlag{
 						Name:    "verbose",
 						Aliases: []string{"v"},
-						Usage:   "Enable verbose logging (writes all HTTP requests/responses to http_log.txt)",
+						Usage:   "Enable verbose logging (writes an outline of each HTTP request and response to http_log.txt)",
 					},
 				},
 				Action: downloadRecordCommand,
@@ -185,10 +191,6 @@ func main() {
 				Action: testBrowserCommand,
 			},
 		},
-	}
-
-	if err := app.Run(context.Background(), os.Args); err != nil {
-		log.Fatal(err)
 	}
 }
 

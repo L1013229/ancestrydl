@@ -146,7 +146,8 @@ ancestrydl download-tree <tree-id> --output ./my-family-tree
 ancestrydl download-tree <tree-id> --verbose
 ```
 
-This creates HTTP request/response logs in `http_log.txt`.
+This writes an outline of each HTTP request and response to `http_log.txt`, readable only by you.
+Cookies, authorisation headers, query values and bodies are left out.
 
 **What gets downloaded:**
 
@@ -339,7 +340,8 @@ Capture API requests during a test login:
 ancestrydl test-browser -u your-email -p your-password --capture-network -o api-log.json
 ```
 
-Useful for debugging or understanding the API structure.
+The file is readable only by you, and your username and password are removed from it. It still
+holds the other request bodies, so treat it as private.
 
 ## 🤝 Contributing
 

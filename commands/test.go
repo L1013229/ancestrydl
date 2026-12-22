@@ -3,6 +3,7 @@ package commands
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -194,7 +195,7 @@ func extractAndDisplayCookies(client *ancestry.Client) error {
 
 // displayCapturedRequests displays and optionally saves captured network requests
 func displayCapturedRequests(client *ancestry.Client, c *cli.Command) error {
-	requests := client.GetCapturedRequests()
+	requests := redactCredentials(client.GetCapturedRequests(), c.String("username"), c.String("password"))
 
 	fmt.Println("\n=== CAPTURED NETWORK REQUESTS ===")
 	fmt.Printf("Total requests captured: %d\n\n", len(requests))
@@ -246,15 +247,47 @@ func displayCapturedRequests(client *ancestry.Client, c *cli.Command) error {
 	return nil
 }
 
-// saveCapturedRequests saves captured requests to a JSON file
+// redactCredentials returns copies of the captured requests without the sign-in
+// values, which the login request carries raw, JSON-escaped or form-encoded.
+func redactCredentials(requests []*ancestry.CapturedRequest, credentials ...string) []*ancestry.CapturedRequest {
+	var pairs []string
+	for _, credential := range credentials {
+		if credential == "" {
+			continue
+		}
+		escaped, _ := json.Marshal(credential)
+		for _, form := range []string{
+			credential, strings.Trim(string(escaped), `"`), url.QueryEscape(credential), url.PathEscape(credential),
+		} {
+			pairs = append(pairs, form, "[redacted]")
+		}
+	}
+	replacer := strings.NewReplacer(pairs...)
+
+	clean := make([]*ancestry.CapturedRequest, len(requests))
+	for i, request := range requests {
+		safe := *request
+		safe.URL = replacer.Replace(safe.URL)
+		safe.RequestBody = replacer.Replace(safe.RequestBody)
+		safe.ResponseBody = replacer.Replace(safe.ResponseBody)
+		clean[i] = &safe
+	}
+	return clean
+}
+
+// saveCapturedRequests saves captured requests to a JSON file only its owner can read
 func saveCapturedRequests(requests []*ancestry.CapturedRequest, filename string) error {
 	data, err := json.MarshalIndent(requests, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal requests: %w", err)
 	}
 
-	if err := os.WriteFile(filename, data, 0644); err != nil {
+	if err := os.WriteFile(filename, data, 0600); err != nil {
 		return fmt.Errorf("failed to write file: %w", err)
+	}
+	// WriteFile keeps the mode of a file that already exists.
+	if err := os.Chmod(filename, 0600); err != nil {
+		return fmt.Errorf("failed to restrict file: %w", err)
 	}
 
 	return nil

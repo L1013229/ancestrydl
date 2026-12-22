@@ -209,7 +209,7 @@ func DownloadTree(c *cli.Command) error {
 
 	fmt.Printf("Downloading tree %s to: %s\n", treeID, outputDir)
 	if verbose {
-		fmt.Println("Verbose mode enabled: HTTP requests/responses will be logged to http_log.txt")
+		fmt.Println("Verbose mode enabled: an outline of each HTTP request and response will be logged to http_log.txt")
 	}
 	fmt.Println()
 

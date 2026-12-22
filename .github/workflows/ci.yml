@@ -38,9 +38,9 @@ jobs:
           trap 'rm -rf -- "$temporary"' EXIT
           binary="$temporary/actions-lock"
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
-            --max-time 90 https://github.com/github/gh-actions-lock/releases/download/v0.3.0/linux-amd64 \
+            --max-time 90 https://github.com/github/gh-actions-lock/releases/download/v0.5.1/linux-amd64 \
             --output "$binary"
-          printf '%s  %s\n' 15810767a8cd28d389f0942e3ce515ac0008c3f65301c3834fd4c046d4bda497 "$binary" | sha256sum --check --status
+          printf '%s  %s\n' 94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a "$binary" | sha256sum --check --status
           chmod 700 "$binary"
           "$binary" --verify-local
 

@@ -24,3 +24,11 @@ updates:
     cooldown:
       default-days: 3
       semver-major-days: 14
+    allow:
+      - dependency-type: all
+    # go-rod v0.116.2 does not compile against these. Remove with the next go-rod release.
+    ignore:
+      - dependency-name: github.com/ysmood/fetchup
+        versions: [">=0.4.0"]
+      - dependency-name: github.com/ysmood/got
+        versions: [">=0.43.0"]

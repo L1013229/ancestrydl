@@ -3,12 +3,27 @@ package ancestry
 import (
 	"fmt"
 	"net/http"
-	"net/http/httputil"
+	"net/url"
 	"os"
+	"slices"
+	"strings"
 	"time"
 )
 
-// loggingTransport is an http.RoundTripper that logs requests and responses.
+const (
+	httpLogPath = "http_log.txt"
+	redacted    = "[redacted]"
+)
+
+// loggedHeaders are the headers whose values are safe to write. Every other
+// header is logged by name only, so a new credential header stays out of the log.
+var loggedHeaders = []string{
+	"Accept", "Cache-Control", "Content-Encoding", "Content-Length", "Content-Type",
+	"Date", "Retry-After", "User-Agent",
+}
+
+// loggingTransport is an http.RoundTripper that logs the outline of each
+// request and response, without credentials or bodies.
 type loggingTransport struct {
 	transport http.RoundTripper
 	logFile   *os.File
@@ -16,9 +31,14 @@ type loggingTransport struct {
 
 // newLoggingTransport creates a new loggingTransport.
 func newLoggingTransport(transport http.RoundTripper) (*loggingTransport, error) {
-	logFile, err := os.OpenFile("http_log.txt", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	logFile, err := os.OpenFile(httpLogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open log file: %w", err)
+	}
+	// The mode above applies only to a new file; earlier versions created it 0644.
+	if err := logFile.Chmod(0600); err != nil {
+		_ = logFile.Close()
+		return nil, fmt.Errorf("failed to restrict log file: %w", err)
 	}
 
 	return &loggingTransport{
@@ -29,39 +49,59 @@ func newLoggingTransport(transport http.RoundTripper) (*loggingTransport, error)
 
 // RoundTrip executes a single HTTP transaction, logging the request and response.
 func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Log the request
-	reqDump, err := httputil.DumpRequestOut(req, true)
-	if err != nil {
-		t.log(fmt.Sprintf("--- Failed to dump request: %v ---\n", err))
-	} else {
-		reqLogEntry := fmt.Sprintf("\n=== REQUEST: %s %s ===\nTime: %s\n%s\n",
-			req.Method, req.URL.String(), time.Now().Format(time.RFC3339), string(reqDump))
-		t.log(reqLogEntry)
-	}
+	t.log(fmt.Sprintf("\n=== REQUEST: %s %s ===\nTime: %s\n%sBody: %s\n",
+		req.Method, redactURL(req.URL), time.Now().Format(time.RFC3339),
+		redactHeaders(req.Header), bodySize(req.ContentLength)))
 
-	// Perform the request
 	resp, err := t.transport.RoundTrip(req)
 	if err != nil {
 		t.log(fmt.Sprintf("--- Request failed: %v ---\n\n", err))
 		return nil, err
 	}
 
-	// Log the response
-	respDump, err := httputil.DumpResponse(resp, true)
-	if err != nil {
-		// Don't fail the request if we can't dump the response
-		t.log(fmt.Sprintf("--- Failed to dump response: %v ---\n\n", err))
-		return resp, nil
-	}
-
-	respLogEntry := fmt.Sprintf("=== RESPONSE: %d ===\nTime: %s\n%s\n",
-		resp.StatusCode, time.Now().Format(time.RFC3339), string(respDump))
-	t.log(respLogEntry)
-
-	// Add separator for readability
-	t.log("========================================\n\n")
+	t.log(fmt.Sprintf("=== RESPONSE: %d ===\nTime: %s\n%sBody: %s\n%s\n\n",
+		resp.StatusCode, time.Now().Format(time.RFC3339),
+		redactHeaders(resp.Header), bodySize(resp.ContentLength), strings.Repeat("=", 40)))
 
 	return resp, nil
+}
+
+// redactURL keeps the path and the query parameter names.
+func redactURL(u *url.URL) string {
+	clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}
+	query := u.Query()
+	names := make([]string, 0, len(query))
+	for name := range query {
+		names = append(names, url.QueryEscape(name)+"="+redacted)
+	}
+	slices.Sort(names)
+	clean.RawQuery = strings.Join(names, "&")
+	return clean.String()
+}
+
+func redactHeaders(headers http.Header) string {
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	var out strings.Builder
+	for _, name := range names {
+		value := redacted
+		if slices.Contains(loggedHeaders, http.CanonicalHeaderKey(name)) {
+			value = strings.Join(headers[name], ", ")
+		}
+		fmt.Fprintf(&out, "%s: %s\n", name, value)
+	}
+	return out.String()
+}
+
+func bodySize(length int64) string {
+	if length < 0 {
+		return "size not declared"
+	}
+	return fmt.Sprintf("%d bytes", length)
 }
 
 // Close closes the log file.
