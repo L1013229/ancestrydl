@@ -43,7 +43,7 @@ This tool is intended for **personal use only** to preserve your own genealogica
 
 ### Prerequisites
 
-- **Go** at the version specified in [go.mod](go.mod) (currently 1.26.0) or newer - [Install Go](https://golang.org/doc/install)
+- **Go** at the version specified in [go.mod](go.mod) (currently 1.27.5) or newer - [Install Go](https://golang.org/doc/install)
 - **Chrome or Chromium browser** - Required for browser automation
 
 ### Install from Source
@@ -146,7 +146,9 @@ ancestrydl download-tree <tree-id> --output ./my-family-tree
 ancestrydl download-tree <tree-id> --verbose
 ```
 
-This creates HTTP request/response logs in `http_log.txt`.
+This writes an outline of each HTTP request and response to `http_log.txt`, readable only by you.
+Each run replaces the log from the run before.
+Cookies, authorisation headers, query values and bodies are left out.
 
 **What gets downloaded:**
 
@@ -333,17 +335,21 @@ This opens a browser, logs in, and keeps it open for 60 seconds so you can verif
 
 ### Network Capture (for debugging)
 
-Capture API requests during a test login:
+**Browser capture does not currently record requests.** This is a known fault. The command below
+runs the test login, reports that nothing was captured and writes no file.
+
+It is meant to capture API requests during a test login:
 
 ```bash
 ancestrydl test-browser -u your-email -p your-password --capture-network -o api-log.json
 ```
 
-Useful for debugging or understanding the API structure.
+When capture works, the file will be readable only by you, with your username and password removed.
+It will still hold the other request bodies, so treat it as private.
 
 ## 🤝 Contributing
 
-CI pins golangci-lint v2.15.0 and its compatible action, so dependency proposals
+CI pins golangci-lint v2.16.0 and its compatible action, so dependency proposals
 can be checked with the Go version declared in `go.mod`. The configuration keeps
 the existing lint and formatting checks, thresholds and test coverage. Its
 explicit goconst scope preserves the previous checker's treatment of calls and

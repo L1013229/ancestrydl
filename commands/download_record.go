@@ -9,11 +9,11 @@ import (
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
 	"github.com/chrisrob11/ancestrydl/pkg/config"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 // DownloadRecord downloads a specific record for a person in a tree.
-func DownloadRecord(c *cli.Context) error {
+func DownloadRecord(c *cli.Command) error {
 	recordTreeID := c.String("tree-id")
 	recordpID := c.String("person-id")
 	sourceID := c.String("source-id")
@@ -29,7 +29,7 @@ func DownloadRecord(c *cli.Context) error {
 	defer func() { _ = client.Close() }()
 
 	// Always fetch person facts to get source details (databaseId, recordId)
-	_, _ = fmt.Fprintf(c.App.Writer, "Fetching facts for person %s in tree %s...\n", recordpID, recordTreeID)
+	_, _ = fmt.Fprintf(c.Root().Writer, "Fetching facts for person %s in tree %s...\n", recordpID, recordTreeID)
 	researchData, err := client.GetPersonFactsFromHTML(recordTreeID, recordpID)
 	if err != nil {
 		return cli.Exit(fmt.Sprintf("Error getting person facts: %v", err), 1)
@@ -58,7 +58,7 @@ func DownloadRecord(c *cli.Context) error {
 	return downloadAllSources(c, researchData, personSourcesMap, client, mediaDir)
 }
 
-func setupClient(c *cli.Context) (*ancestry.APIClient, error) {
+func setupClient(c *cli.Command) (*ancestry.APIClient, error) {
 	cookiesJSON, err := config.GetCookies()
 	if err != nil {
 		return nil, cli.Exit(fmt.Sprintf("Error reading cookies: %v", err), 1)
@@ -85,7 +85,7 @@ func createMediaDir(recordTreeID string) (string, error) {
 	return mediaDir, nil
 }
 
-func downloadSingleSource(c *cli.Context, client *ancestry.APIClient, personSourcesMap map[string]ancestry.PersonSourceDetail, sourceID, recordpID, mediaDir string) error {
+func downloadSingleSource(c *cli.Command, client *ancestry.APIClient, personSourcesMap map[string]ancestry.PersonSourceDetail, sourceID, recordpID, mediaDir string) error {
 	psDetail, found := personSourcesMap[sourceID]
 	if !found {
 		return cli.Exit(fmt.Sprintf("Error: source %s not found in PersonSources for person %s", sourceID, recordpID), 1)
@@ -93,7 +93,7 @@ func downloadSingleSource(c *cli.Context, client *ancestry.APIClient, personSour
 
 	sourceData := createSourceData(psDetail)
 
-	localPath, _ := DownloadAndSaveRecordImage(c.App.Writer, c.App.ErrWriter, client, psDetail.RecordImageUrl, sourceID, mediaDir, "media")
+	localPath, _ := DownloadAndSaveRecordImage(c.Root().Writer, c.Root().ErrWriter, client, psDetail.RecordImageUrl, sourceID, mediaDir, "media")
 	if localPath != "" {
 		sourceData.LocalMediaFilePath = localPath
 	}
@@ -107,7 +107,7 @@ func downloadSingleSource(c *cli.Context, client *ancestry.APIClient, personSour
 	return nil
 }
 
-func downloadAllSources(c *cli.Context, researchData *ancestry.ResearchData, personSourcesMap map[string]ancestry.PersonSourceDetail, client *ancestry.APIClient, mediaDir string) error {
+func downloadAllSources(c *cli.Command, researchData *ancestry.ResearchData, personSourcesMap map[string]ancestry.PersonSourceDetail, client *ancestry.APIClient, mediaDir string) error {
 	var allSources []*ancestry.FactEditData
 	uniqueCitationIDs := make(map[string]bool)
 	totalMediaDownloaded := 0
@@ -121,18 +121,18 @@ func downloadAllSources(c *cli.Context, researchData *ancestry.ResearchData, per
 			}
 			uniqueCitationIDs[cid] = true
 
-			_, _ = fmt.Fprintf(c.App.Writer, "Downloading source %s...\n", cid)
+			_, _ = fmt.Fprintf(c.Root().Writer, "Downloading source %s...\n", cid)
 
 			psDetail, found := personSourcesMap[cid]
 			if !found {
-				_, _ = fmt.Fprintf(c.App.ErrWriter, "[Warning] No PersonSourceDetail found for citation %s\n", cid)
+				_, _ = fmt.Fprintf(c.Root().ErrWriter, "[Warning] No PersonSourceDetail found for citation %s\n", cid)
 				continue
 			}
 
 			sourceData := createSourceData(psDetail)
 
 			if psDetail.RecordImageUrl != "" {
-				localPath, err := DownloadAndSaveRecordImage(c.App.Writer, c.App.ErrWriter, client, psDetail.RecordImageUrl, cid, mediaDir, "media")
+				localPath, err := DownloadAndSaveRecordImage(c.Root().Writer, c.Root().ErrWriter, client, psDetail.RecordImageUrl, cid, mediaDir, "media")
 				if err == nil && localPath != "" {
 					sourceData.LocalMediaFilePath = localPath
 					totalMediaDownloaded++
@@ -148,7 +148,7 @@ func downloadAllSources(c *cli.Context, researchData *ancestry.ResearchData, per
 		return cli.Exit(fmt.Sprintf("Error marshalling sources to JSON: %v", err), 1)
 	}
 	fmt.Println(string(jsonBytes))
-	_, _ = fmt.Fprintf(c.App.Writer, "✅ Downloaded %d media files to %s.\n", totalMediaDownloaded, mediaDir)
+	_, _ = fmt.Fprintf(c.Root().Writer, "✅ Downloaded %d media files to %s.\n", totalMediaDownloaded, mediaDir)
 	return nil
 }
 

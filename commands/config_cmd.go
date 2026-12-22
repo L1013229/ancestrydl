@@ -4,11 +4,11 @@ import (
 	"fmt"
 
 	"github.com/chrisrob11/ancestrydl/pkg/config"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 // SetDefaultTree sets the default tree ID in config
-func SetDefaultTree(c *cli.Context) error {
+func SetDefaultTree(c *cli.Command) error {
 	treeID := c.Args().First()
 	if treeID == "" {
 		return fmt.Errorf("tree ID is required\n\nUsage: ancestrydl config set-default-tree <tree-id>")
@@ -28,7 +28,7 @@ func SetDefaultTree(c *cli.Context) error {
 }
 
 // ShowConfig displays the current configuration
-func ShowConfig(c *cli.Context) error {
+func ShowConfig(c *cli.Command) error {
 	cfg, err := config.GetConfig()
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)

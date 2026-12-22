@@ -2,17 +2,22 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 // TestBrowser tests the browser automation by opening Ancestry.com
-func TestBrowser(c *cli.Context) error {
+func TestBrowser(c *cli.Command) error {
 	username := c.String("username")
 	password := c.String("password")
 	testLogin := username != "" && password != ""
@@ -110,7 +115,7 @@ func navigateAndSetupCapture(client *ancestry.Client, captureEnabled bool) error
 }
 
 // testLoginFlow handles the login testing logic
-func testLoginFlow(client *ancestry.Client, c *cli.Context) error {
+func testLoginFlow(client *ancestry.Client, c *cli.Command) error {
 	username := c.String("username")
 	password := c.String("password")
 	noSubmit := c.Bool("no-submit")
@@ -193,8 +198,8 @@ func extractAndDisplayCookies(client *ancestry.Client) error {
 }
 
 // displayCapturedRequests displays and optionally saves captured network requests
-func displayCapturedRequests(client *ancestry.Client, c *cli.Context) error {
-	requests := client.GetCapturedRequests()
+func displayCapturedRequests(client *ancestry.Client, c *cli.Command) error {
+	requests := redactCredentials(client.GetCapturedRequests(), c.String("username"), c.String("password"))
 
 	fmt.Println("\n=== CAPTURED NETWORK REQUESTS ===")
 	fmt.Printf("Total requests captured: %d\n\n", len(requests))
@@ -246,15 +251,125 @@ func displayCapturedRequests(client *ancestry.Client, c *cli.Context) error {
 	return nil
 }
 
-// saveCapturedRequests saves captured requests to a JSON file
+// jsonShortEscapes are the two-character forms JSON allows beside \uXXXX.
+var jsonShortEscapes = map[rune]string{
+	'"': `\"`, '\\': `\\`, '/': `\/`, '\b': `\b`, '\f': `\f`, '\n': `\n`, '\r': `\r`, '\t': `\t`,
+}
+
+// credentialPattern matches the credentials in text that is not JSON as a whole: as
+// typed, percent-encoded, form-encoded or in a JSON fragment, character by character.
+func credentialPattern(credentials []string) *regexp.Regexp {
+	// Longest first, so a credential that contains another is replaced whole.
+	credentials = slices.Clone(credentials)
+	slices.SortFunc(credentials, func(a, b string) int { return len(b) - len(a) })
+
+	var patterns []string
+	for _, credential := range credentials {
+		if credential == "" {
+			continue
+		}
+		var pattern strings.Builder
+		for _, char := range credential {
+			percent := "%" + strings.ReplaceAll(fmt.Sprintf("% x", string(char)), " ", "%")
+			var unicode strings.Builder
+			for _, unit := range utf16.Encode([]rune{char}) {
+				fmt.Fprintf(&unicode, `\\u%04x`, unit)
+			}
+			forms := []string{"(?i:" + percent + ")", "(?i:" + unicode.String() + ")"}
+			if escape, ok := jsonShortEscapes[char]; ok {
+				forms = append(forms, regexp.QuoteMeta(escape))
+			}
+			if char == ' ' {
+				forms = append(forms, `\+`)
+			}
+			forms = append(forms, regexp.QuoteMeta(string(char)))
+			pattern.WriteString("(?:" + strings.Join(forms, "|") + ")")
+		}
+		patterns = append(patterns, pattern.String())
+	}
+	if len(patterns) == 0 {
+		return nil
+	}
+	return regexp.MustCompile(strings.Join(patterns, "|"))
+}
+
+// redactText removes the credentials from text. JSON is decoded first, so the
+// result does not depend on how its strings were escaped.
+func redactText(text string, pattern *regexp.Regexp) string {
+	if trimmed := strings.TrimSpace(text); json.Valid([]byte(text)) && strings.ContainsAny(trimmed[:1], `{["`) {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		var value any
+		if err := decoder.Decode(&value); err == nil {
+			if clean, err := json.Marshal(redactValue(value, pattern)); err == nil {
+				return string(clean)
+			}
+		}
+	}
+	return pattern.ReplaceAllLiteralString(text, "[redacted]")
+}
+
+// redactValue removes the credentials from every key and value of decoded JSON,
+// including JSON held inside a string.
+func redactValue(value any, pattern *regexp.Regexp) any {
+	switch value := value.(type) {
+	case string:
+		// The plain value goes first, because a password can itself look like JSON.
+		return redactText(pattern.ReplaceAllLiteralString(value, "[redacted]"), pattern)
+	case json.Number:
+		if pattern.MatchString(value.String()) {
+			return "[redacted]"
+		}
+	case []any:
+		for i := range value {
+			value[i] = redactValue(value[i], pattern)
+		}
+	case map[string]any:
+		clean := make(map[string]any, len(value))
+		for key, item := range value {
+			clean[redactText(key, pattern)] = redactValue(item, pattern)
+		}
+		return clean
+	}
+	return value
+}
+
+// redactCredentials returns copies of the captured requests without the sign-in values.
+func redactCredentials(requests []*ancestry.CapturedRequest, credentials ...string) []*ancestry.CapturedRequest {
+	pattern := credentialPattern(credentials)
+	clean := make([]*ancestry.CapturedRequest, len(requests))
+	for i, request := range requests {
+		safe := *request
+		if pattern != nil {
+			for _, field := range []*string{&safe.URL, &safe.RequestBody, &safe.ResponseBody} {
+				*field = redactText(*field, pattern)
+			}
+		}
+		clean[i] = &safe
+	}
+	return clean
+}
+
+// saveCapturedRequests saves captured requests to a JSON file only its owner can read
 func saveCapturedRequests(requests []*ancestry.CapturedRequest, filename string) error {
 	data, err := json.MarshalIndent(requests, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal requests: %w", err)
 	}
 
-	if err := os.WriteFile(filename, data, 0644); err != nil {
+	// CreateTemp makes an owner-only file. Replacing the target, rather than writing
+	// into it, keeps the data away from anyone who can already read an older capture.
+	file, err := os.CreateTemp(filepath.Dir(filename), ".capture-*")
+	if err != nil {
+		return fmt.Errorf("failed to create file: %w", err)
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	_, err = file.Write(data)
+	if err := errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("failed to write file: %w", err)
+	}
+	if err := os.Rename(file.Name(), filename); err != nil {
+		return fmt.Errorf("failed to save file: %w", err)
 	}
 
 	return nil

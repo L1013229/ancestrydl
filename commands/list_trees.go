@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 // getTreeOwnerID retrieves the owner ID, checking both possible fields
@@ -69,7 +69,7 @@ func displayTreeInfo(i int, tree ancestry.Tree) {
 }
 
 // ListTrees retrieves and displays all family trees for the authenticated user
-func ListTrees(c *cli.Context) error {
+func ListTrees(c *cli.Command) error {
 	fmt.Println("Retrieving your family trees...")
 	fmt.Println()
 

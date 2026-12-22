@@ -9,13 +9,13 @@ import (
 	"strings"
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 const unknownPersonName = "Unknown"
 
 // DownloadSources downloads all source records for all people in a tree
-func DownloadSources(c *cli.Context) error {
+func DownloadSources(c *cli.Command) error {
 	treeID := c.Args().First()
 	if treeID == "" {
 		return cli.Exit("Error: tree-id is required", 1)
