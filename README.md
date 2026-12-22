@@ -43,7 +43,7 @@ This tool is intended for **personal use only** to preserve your own genealogica
 
 ### Prerequisites
 
-- **Go** at the version specified in [go.mod](go.mod) (currently 1.26.0) or newer - [Install Go](https://golang.org/doc/install)
+- **Go** at the version specified in [go.mod](go.mod) (currently 1.27.5) or newer - [Install Go](https://golang.org/doc/install)
 - **Chrome or Chromium browser** - Required for browser automation
 
 ### Install from Source
@@ -343,7 +343,7 @@ Useful for debugging or understanding the API structure.
 
 ## 🤝 Contributing
 
-CI pins golangci-lint v2.15.0 and its compatible action, so dependency proposals
+CI pins golangci-lint v2.16.0 and its compatible action, so dependency proposals
 can be checked with the Go version declared in `go.mod`. The configuration keeps
 the existing lint and formatting checks, thresholds and test coverage. Its
 explicit goconst scope preserves the previous checker's treatment of calls and

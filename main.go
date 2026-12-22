@@ -1,12 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
 
 	"github.com/chrisrob11/ancestrydl/commands"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 var (
@@ -17,7 +18,7 @@ var (
 )
 
 func main() {
-	app := &cli.App{
+	app := &cli.Command{
 		Name:    "ancestrydl",
 		Usage:   "Download your family tree data from Ancestry.com",
 		Version: fmt.Sprintf("%s (built %s)", Version, BuildDate),
@@ -69,7 +70,7 @@ func main() {
 				Name:    "config",
 				Aliases: []string{"cfg"},
 				Usage:   "Manage configuration settings",
-				Subcommands: []*cli.Command{
+				Commands: []*cli.Command{
 					{
 						Name:      "set-default-tree",
 						Usage:     "Set the default tree ID",
@@ -186,48 +187,48 @@ func main() {
 		},
 	}
 
-	if err := app.Run(os.Args); err != nil {
+	if err := app.Run(context.Background(), os.Args); err != nil {
 		log.Fatal(err)
 	}
 }
 
 // Command stubs - to be implemented in separate commits
-func loginCommand(c *cli.Context) error {
+func loginCommand(_ context.Context, c *cli.Command) error {
 	return commands.Login(c)
 }
 
-func logoutCommand(c *cli.Context) error {
+func logoutCommand(_ context.Context, c *cli.Command) error {
 	return commands.Logout(c)
 }
 
-func listTreesCommand(c *cli.Context) error {
+func listTreesCommand(_ context.Context, c *cli.Command) error {
 	return commands.ListTrees(c)
 }
 
-func listPeopleCommand(c *cli.Context) error {
+func listPeopleCommand(_ context.Context, c *cli.Command) error {
 	return commands.ListPeople(c)
 }
 
-func setDefaultTreeCommand(c *cli.Context) error {
+func setDefaultTreeCommand(_ context.Context, c *cli.Command) error {
 	return commands.SetDefaultTree(c)
 }
 
-func showConfigCommand(c *cli.Context) error {
+func showConfigCommand(_ context.Context, c *cli.Command) error {
 	return commands.ShowConfig(c)
 }
 
-func downloadTreeCommand(c *cli.Context) error {
+func downloadTreeCommand(_ context.Context, c *cli.Command) error {
 	return commands.DownloadTree(c)
 }
 
-func downloadRecordCommand(c *cli.Context) error {
+func downloadRecordCommand(_ context.Context, c *cli.Command) error {
 	return commands.DownloadRecord(c)
 }
 
-func downloadSourcesCommand(c *cli.Context) error {
+func downloadSourcesCommand(_ context.Context, c *cli.Command) error {
 	return commands.DownloadSources(c)
 }
 
-func testBrowserCommand(c *cli.Context) error {
+func testBrowserCommand(_ context.Context, c *cli.Command) error {
 	return commands.TestBrowser(c)
 }

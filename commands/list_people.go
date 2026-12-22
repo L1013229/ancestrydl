@@ -5,11 +5,11 @@ import (
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
 	"github.com/chrisrob11/ancestrydl/pkg/config"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 // getTreeIDOrDefault retrieves the tree ID from arguments or uses the default
-func getTreeIDOrDefault(c *cli.Context) (string, error) {
+func getTreeIDOrDefault(c *cli.Command) (string, error) {
 	treeID := c.Args().First()
 	if treeID != "" {
 		return treeID, nil
@@ -112,7 +112,7 @@ func displayPerson(i int, person ancestry.Person) {
 }
 
 // ListPeople retrieves and displays all people in a family tree
-func ListPeople(c *cli.Context) error {
+func ListPeople(c *cli.Command) error {
 	treeID, err := getTreeIDOrDefault(c)
 	if err != nil {
 		return err

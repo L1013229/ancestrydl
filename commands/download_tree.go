@@ -11,7 +11,7 @@ import (
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
 	"github.com/chrisrob11/ancestrydl/pkg/config"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 const (
@@ -52,7 +52,7 @@ func extractPlaceFromNPS(nps []map[string]interface{}) string {
 }
 
 // getTreeIDForDownload retrieves tree ID from arguments or uses default
-func getTreeIDForDownload(c *cli.Context) (string, error) {
+func getTreeIDForDownload(c *cli.Command) (string, error) {
 	treeID := c.Args().First()
 	if treeID != "" {
 		return treeID, nil
@@ -194,7 +194,7 @@ func printDownloadSummary(outputDir string, downloadCount, recordCount int) {
 }
 
 // DownloadTree downloads a complete family tree with all data and media
-func DownloadTree(c *cli.Context) error {
+func DownloadTree(c *cli.Command) error {
 	treeID, err := getTreeIDForDownload(c)
 	if err != nil {
 		return err

@@ -4,11 +4,11 @@ import (
 	"fmt"
 
 	"github.com/chrisrob11/ancestrydl/pkg/config"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 // Logout handles the logout command, removing stored credentials from the system keyring
-func Logout(c *cli.Context) error {
+func Logout(c *cli.Command) error {
 	// Check if credentials exist before attempting to delete
 	creds, err := config.GetCredentials()
 	if err != nil {

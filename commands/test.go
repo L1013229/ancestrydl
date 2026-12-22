@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 // TestBrowser tests the browser automation by opening Ancestry.com
-func TestBrowser(c *cli.Context) error {
+func TestBrowser(c *cli.Command) error {
 	username := c.String("username")
 	password := c.String("password")
 	testLogin := username != "" && password != ""
@@ -110,7 +110,7 @@ func navigateAndSetupCapture(client *ancestry.Client, captureEnabled bool) error
 }
 
 // testLoginFlow handles the login testing logic
-func testLoginFlow(client *ancestry.Client, c *cli.Context) error {
+func testLoginFlow(client *ancestry.Client, c *cli.Command) error {
 	username := c.String("username")
 	password := c.String("password")
 	noSubmit := c.Bool("no-submit")
@@ -193,7 +193,7 @@ func extractAndDisplayCookies(client *ancestry.Client) error {
 }
 
 // displayCapturedRequests displays and optionally saves captured network requests
-func displayCapturedRequests(client *ancestry.Client, c *cli.Context) error {
+func displayCapturedRequests(client *ancestry.Client, c *cli.Command) error {
 	requests := client.GetCapturedRequests()
 
 	fmt.Println("\n=== CAPTURED NETWORK REQUESTS ===")

@@ -6,11 +6,11 @@ import (
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
 	"github.com/chrisrob11/ancestrydl/pkg/config"
-	"github.com/urfave/cli/v2"
+	"github.com/urfave/cli/v3"
 )
 
 // Login handles the login command using browser automation to authenticate and extract cookies
-func Login(c *cli.Context) error {
+func Login(c *cli.Command) error {
 	username := strings.TrimSpace(c.String("username"))
 	password := c.String("password")
 
