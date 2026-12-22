@@ -2,11 +2,14 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/chrisrob11/ancestrydl/pkg/ancestry"
 	"github.com/urfave/cli/v3"
@@ -247,30 +250,46 @@ func displayCapturedRequests(client *ancestry.Client, c *cli.Command) error {
 	return nil
 }
 
-// redactCredentials returns copies of the captured requests without the sign-in
-// values, which the login request carries raw, JSON-escaped or form-encoded.
+// credentialPattern matches a credential however a browser may have written it:
+// raw, JSON-escaped, percent-encoded or form-encoded, character by character.
+func credentialPattern(credential string) *regexp.Regexp {
+	var pattern strings.Builder
+	for _, char := range credential {
+		forms := []string{"(?i:%" + strings.ReplaceAll(fmt.Sprintf("% x", string(char)), " ", "%") + ")"}
+		var unicode strings.Builder
+		for _, unit := range utf16.Encode([]rune{char}) {
+			fmt.Fprintf(&unicode, `\\u%04x`, unit)
+		}
+		forms = append(forms, "(?i:"+unicode.String()+")")
+		if strings.ContainsRune(`"\/`, char) {
+			forms = append(forms, regexp.QuoteMeta(`\`+string(char)))
+		}
+		if char == ' ' {
+			forms = append(forms, `\+`)
+		}
+		forms = append(forms, regexp.QuoteMeta(string(char)))
+		pattern.WriteString("(?:" + strings.Join(forms, "|") + ")")
+	}
+	return regexp.MustCompile(pattern.String())
+}
+
+// redactCredentials returns copies of the captured requests without the sign-in values.
 func redactCredentials(requests []*ancestry.CapturedRequest, credentials ...string) []*ancestry.CapturedRequest {
-	var pairs []string
+	clean := make([]*ancestry.CapturedRequest, len(requests))
+	for i, request := range requests {
+		safe := *request
+		clean[i] = &safe
+	}
 	for _, credential := range credentials {
 		if credential == "" {
 			continue
 		}
-		escaped, _ := json.Marshal(credential)
-		for _, form := range []string{
-			credential, strings.Trim(string(escaped), `"`), url.QueryEscape(credential), url.PathEscape(credential),
-		} {
-			pairs = append(pairs, form, "[redacted]")
+		pattern := credentialPattern(credential)
+		for _, request := range clean {
+			for _, field := range []*string{&request.URL, &request.RequestBody, &request.ResponseBody} {
+				*field = pattern.ReplaceAllLiteralString(*field, "[redacted]")
+			}
 		}
-	}
-	replacer := strings.NewReplacer(pairs...)
-
-	clean := make([]*ancestry.CapturedRequest, len(requests))
-	for i, request := range requests {
-		safe := *request
-		safe.URL = replacer.Replace(safe.URL)
-		safe.RequestBody = replacer.Replace(safe.RequestBody)
-		safe.ResponseBody = replacer.Replace(safe.ResponseBody)
-		clean[i] = &safe
 	}
 	return clean
 }
@@ -282,12 +301,19 @@ func saveCapturedRequests(requests []*ancestry.CapturedRequest, filename string)
 		return fmt.Errorf("failed to marshal requests: %w", err)
 	}
 
-	if err := os.WriteFile(filename, data, 0600); err != nil {
+	// CreateTemp makes an owner-only file. Replacing the target, rather than writing
+	// into it, keeps the data away from anyone who can already read an older capture.
+	file, err := os.CreateTemp(filepath.Dir(filename), ".capture-*")
+	if err != nil {
+		return fmt.Errorf("failed to create file: %w", err)
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	_, err = file.Write(data)
+	if err := errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("failed to write file: %w", err)
 	}
-	// WriteFile keeps the mode of a file that already exists.
-	if err := os.Chmod(filename, 0600); err != nil {
-		return fmt.Errorf("failed to restrict file: %w", err)
+	if err := os.Rename(file.Name(), filename); err != nil {
+		return fmt.Errorf("failed to save file: %w", err)
 	}
 
 	return nil
