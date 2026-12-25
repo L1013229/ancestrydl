@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/go-rod/rod v0.116.2
-	github.com/urfave/cli/v3 v3.16.1
+	github.com/urfave/cli/v3 v3.16.3
 	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/net v0.65.0
 	golang.org/x/text v0.45.0
